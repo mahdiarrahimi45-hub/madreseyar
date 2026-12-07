@@ -272,7 +272,7 @@ function stopStudentMedia(){stopStudentVoice();lkWantCamera=false;lkCamera=false
 function clearStudentVideos(){for(const x of lkStudentVideos.values()){x.track.detach(x.video);x.row.remove()}lkStudentVideos.clear();$("studentCameraPanel").hidden=true}
 function refreshStudentCameras(){if(self?.role==="teacher"){for(const [id,x] of lkStudentVideos){let m=members.find(m=>m.id===id);x.row.hidden=!(m?.status==="approved"&&m.camera_allowed)}$("studentCameraPanel").hidden=![...lkStudentVideos.values()].some(x=>!x.row.hidden)}else if(self?.role==="student"){if(camTrack&&lk?.state==="connected")studentTrackPermissions(lk);studentPreview()}}
 let lastPermissionRoom=null,lastPermissionSig="";function studentTrackPermissions(r){if(self?.role!=="student")return;const t=members.find(m=>m.role==="teacher"&&m.status==="approved");if(!t)throw new Error("معلم کلاس در دسترس نیست");const audio=Array.from(r.localParticipant.trackPublications.values()).filter(p=>p.source===lkSDK.Track.Source.Microphone&&p.trackSid).map(p=>p.trackSid);const rules=[{participantIdentity:t.id,allowAll:true},...members.filter(m=>m.role==="student"&&m.id!==self.id&&m.status==="approved").map(m=>({participantIdentity:m.id,allowAll:false,allowedTrackSids:audio}))];const sig=JSON.stringify(rules);if(lastPermissionRoom!==r||lastPermissionSig!==sig){r.localParticipant.setTrackSubscriptionPermissions(false,rules);lastPermissionRoom=r;lastPermissionSig=sig}}
-function disposeAudio(x){try{x.track.detach(x.audio);x.audio.pause();x.audio.srcObject=null;x.audio.remove()}catch{}}
+function disposeAudio(x){x.audio.muted=true;try{x.track.detach(x.audio)}catch{}try{x.audio.pause();x.audio.srcObject=null}catch{}x.audio.remove()}
 function refreshRemoteAudio(){for(const {audio,id,pub} of lkAudio.values()){let member=members.find(m=>String(m.id)===id);audio.muted=!!pub.isMuted||!(member?.status==="approved"&&(member.role==="teacher"||member.mic_allowed))}}
 let lkRemoteVideo=null,lkScreenRemote=false;
 function clearRemoteLK(){clearStudentVideos();if(lkRemoteVideo){lkRemoteVideo.detach(video);lkRemoteVideo=null}lkScreenRemote=false;for(const x of lkAudio.values())disposeAudio(x);lkAudio.clear();lkRemote=new MediaStream();$("remoteAudios").replaceChildren();if(self?.role==="teacher"&&screenTrack?.readyState==="live")screenLayout(true);else screenLayout(false);if(self?.role==="student"){video.pause();video.srcObject=null;video.hidden=true;$("videoPlaceholder").hidden=false;$("videoNote").textContent="صدا و تصویر معلم خاموش است"}}
@@ -285,15 +285,15 @@ function reconcileRemote(r){
   const id=String(part.identity),m=members.find(x=>String(x.id)===id);
   if(!m||m.status!=="approved")continue;
   for(const pub of part.trackPublications.values()){
-   const track=pub.track;if(!track||pub.isMuted||track.isMuted||track.mediaStreamTrack?.readyState==="ended")continue;
+   const track=pub.track;if(!track||track.mediaStreamTrack?.readyState==="ended"||(track.kind!=="audio"&&(pub.isMuted||track.isMuted)))continue;
    const source=pub.source;
-   if(track.kind==="audio"&&(m.role==="teacher"||m.mic_allowed)&&source===lkSDK.Track.Source.Microphone){audioWanted.set(id,{track,pub});}
+   if(track.kind==="audio"&&(m.role==="teacher"||m.mic_allowed)&&source===lkSDK.Track.Source.Microphone){const prior=audioWanted.get(id);if(!prior||(!pub.isMuted&&!track.isMuted))audioWanted.set(id,{track,pub});}
    if(track.kind==="video"&&m.role==="teacher"&&self.role==="student"&&(!teacherVideo||source===lkSDK.Track.Source.ScreenShare)){teacherVideo={track,screen:source===lkSDK.Track.Source.ScreenShare}}
    if(track.kind==="video"&&m.role==="student"&&self.role==="teacher"&&m.camera_allowed&&source===lkSDK.Track.Source.Camera){studentWanted.set(id,{track,m})}
   }
  }
  for(const [id,x] of lkAudio){if(audioWanted.get(id)?.track!==x.track){disposeAudio(x);lkAudio.delete(id)}}
- for(const [id,x] of audioWanted){if(lkAudio.has(id))continue;const a=el("audio");a.autoplay=true;a.playsInline=true;a.muted=true;a.style.display="none";x.track.attach(a);$("remoteAudios").append(a);lkAudio.set(id,{...x,audio:a,id});a.play().catch(()=>note("برای شنیدن صدا دکمه پخش صدا را بزنید."))}
+ for(const [id,x] of audioWanted){if(lkAudio.has(id)){lkAudio.get(id).pub=x.pub;continue}const a=el("audio");a.autoplay=true;a.playsInline=true;a.muted=true;a.style.display="none";x.track.attach(a);$("remoteAudios").append(a);lkAudio.set(id,{...x,audio:a,id});a.play().catch(()=>note("برای شنیدن صدا دکمه پخش صدا را بزنید."))}
  if(self.role==="student"){
   const t=teacherVideo?.track||null;if(t!==lkRemoteVideo){if(lkRemoteVideo)lkRemoteVideo.detach(video);video.pause();video.srcObject=null;lkRemoteVideo=t;if(t)t.attach(video)}lkScreenRemote=!!teacherVideo?.screen;
  }
@@ -304,7 +304,7 @@ function reconcileRemote(r){
 function lkValid(gen,attempt){return gen===epoch&&attempt===lkGeneration&&!!session&&self?.status==="approved"&&!room?.ended}
 async function publishLK(r,kind,track){
  if(!track||track.readyState!=="live"||lk!==r)return;
- if(lkPublished[kind]===track)return;
+ if(lkPublished[kind]===track&&(kind!=="audio"||Array.from(r.localParticipant.trackPublications.values()).some(p=>p.source===lkSDK.Track.Source.Microphone&&p.track?.mediaStreamTrack===track)))return;
  const source=kind==="audio"?lkSDK.Track.Source.Microphone:track===screenTrack?lkSDK.Track.Source.ScreenShare:lkSDK.Track.Source.Camera;
  if(self?.role==="student"&&(kind==="video"||lkWantCamera||camTrack))studentTrackPermissions(r);
  const options=kind==="audio"?{source,audioPreset:{maxBitrate:24000},dtx:true,red:true}:{source,simulcast:false,videoEncoding:{maxBitrate:source===lkSDK.Track.Source.ScreenShare?850000:220000,maxFramerate:source===lkSDK.Track.Source.ScreenShare?12:15}};
@@ -342,6 +342,15 @@ function replace(kind,track){const gen=epoch;const job=async()=>{
  if(!track&&r?.state!=="connected"){delete lkPublished[kind];return}
  if(!r){if(track)throw new Error("سرور صوت و تصویر هنوز متصل نیست");return}
  if(track&&track.readyState!=="live")return;
+ if(kind==="audio"){
+  const publications=Array.from(r.localParticipant.trackPublications.values()).filter(p=>p.source===lkSDK.Track.Source.Microphone&&p.track);
+  let current=null;for(const p of publications){if(track&&p.track.mediaStreamTrack===track&&!current){current=p;continue}await r.localParticipant.unpublishTrack(p.track,false);}
+  if(lk!==r||gen!==epoch)return;delete lkPublished.audio;
+  if(!track)return;
+  if(!mediaAllowed("mic")||micTrack!==track||track.readyState!=="live"||(self.role==="student"&&(!lkVoice||!lkWantVoice)))return;
+  if(current){if(current.isMuted||current.track.isMuted)await current.track.unmute();lkPublished.audio=track;return;}
+  await publishLK(r,"audio",track);return;
+ }
  let old=lkPublished[kind];if(old===track)return;
  if(old){try{await r.localParticipant.unpublishTrack(old,false)}finally{if(lk===r)delete lkPublished[kind]}}
  if(track&&session&&(self?.role==="teacher"||(self?.role==="student"&&((kind==="audio"&&self.mic_allowed&&lkVoice&&lkWantVoice)||(kind==="video"&&self.camera_allowed&&lkCamera&&lkWantCamera)))))await publishLK(r,kind,track);else if(track)throw new Error("اجازه انتشار رسانه وجود ندارد");
@@ -383,13 +392,13 @@ async function inspectPermissions(){
  deviceNote(messages.join(" | "),messages.some(m=>/مسدود|امن نیست|پشتیبانی نمی‌شوند/.test(m)));
 }
 $("checkPermissions").onclick=inspectPermissions;
-async function disableMic(){let t=micTrack;micTrack=null;if(self?.role==="student"){lkWantVoice=false;}if(t){t.enabled=false;t.onended=null;t.stop()}setTrackButton("mic",false);updateMicButton();if(self?.role==="student"){await replace("audio",null);if(lk?.state==="connected"&&camTrack)studentTrackPermissions(lk)}else{await replace("audio",null);teacherVisual()}deviceNote("میکروفون خاموش است.")}
+async function disableMic(){let t=micTrack;micTrack=null;if(self?.role==="student")lkWantVoice=false;if(t){t.enabled=false;t.onended=null}setTrackButton("mic",false);updateMicButton();try{await replace("audio",null)}catch(e){console.warn("mic unpublish",e)}finally{if(t)t.stop();if(self?.role==="student"){if(lk?.state==="connected"&&camTrack)studentTrackPermissions(lk)}else if(self?.role==="teacher")teacherVisual();refreshRemoteAudio();deviceNote("میکروفون خاموش است.")}}
 async function stopCamera(){let t=camTrack;camTrack=null;lkWantCamera=false;if(t){t.enabled=false;t.onended=null;t.stop()}setTrackButton("camera",false);if(self?.role==="student"){studentPreview();await replace("video",null);if(lk?.state==="connected"){lk.localParticipant.setTrackSubscriptionPermissions(true);lastPermissionRoom=null;lastPermissionSig=""}}else{await replace("video",screenTrack);teacherVisual()}deviceNote("دوربین خاموش است.");updateFlip()}
 async function stopScreen(){let t=screenTrack;screenTrack=null;if(t){t.onended=null;t.stop()}setTrackButton("screen",false);teacherVisual();deviceNote("اشتراک صفحه متوقف شد.");await replace("video",camTrack);teacherVisual()}
 async function activateDevice(kind){
  if(mediaBusy[kind]||Object.values(mediaBusy).some(Boolean))return;
  
- if(kind==="mic"&&micTrack){await disableMic();return}
+ if(kind==="mic"&&micTrack){mediaBusy.mic=true;$("mic").disabled=true;try{await disableMic()}finally{mediaBusy.mic=false;$("mic").disabled=false;updateMicButton()}return}
  if(kind==="camera"&&camTrack){await stopCamera();return}
  if(kind==="screen"&&screenTrack){await stopScreen();return}
  if(!mediaAllowed(kind)){
@@ -402,7 +411,7 @@ async function activateDevice(kind){
  try{
  requireMedia(kind);deviceNote("در انتظار اجازه "+deviceLabels[kind]+" از مرورگر…");
  if(kind==="screen"){stream=await navigator.mediaDevices.getDisplayMedia({video:{frameRate:{ideal:12,max:15},width:{ideal:1280},height:{ideal:720}},audio:false})}
- else if(kind==="mic"){try{stream=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true,autoGainControl:true},video:false})}catch(e){if(e.name!=="OverconstrainedError")throw e;stream=await navigator.mediaDevices.getUserMedia({audio:true,video:false})}}
+ else if(kind==="mic"){try{stream=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true,autoGainControl:false,channelCount:{ideal:1}},video:false})}catch(e){if(e.name!=="OverconstrainedError")throw e;stream=await navigator.mediaDevices.getUserMedia({audio:true,video:false})}}
  else{try{stream=await captureCamera()}catch(e){if(e.name!=="OverconstrainedError")throw e;stream=await navigator.mediaDevices.getUserMedia({video:true,audio:false})}}
  // If the room has closed or access was revoked during the permission dialog,
  // stop the captured stream rather than broadcasting it.
@@ -428,7 +437,7 @@ $("screen").onclick=()=>activateDevice("screen");
 function newPeer(id,asTeacher){closePeer(id);let pc=new RTCPeerConnection({iceServers:ICE});let p={pc,video:null,audio:null,audioEl:null,remoteStream:new MediaStream(),created:Date.now(),negotiation:Math.random().toString(36).slice(2),closed:false};peers.set(id,p);
 pc.ondatachannel=e=>{if(!asTeacher&&e.channel.label==="board-v2")setupDC(p,e.channel,false)};if(asTeacher)setupDC(p,pc.createDataChannel("board-v2",{ordered:true}),true);
  pc.onconnectionstatechange=()=>{if(p.closed)return;let state=pc.connectionState;note(state==="connected"?"ارتباط صوتی/تصویری برقرار است":state==="failed"?"ارتباط رسانه ناموفق؛ در برخی شبکه‌ها TURN لازم است.":state==="disconnected"?"در حال بازیابی ارتباط رسانه…":"در حال برقراری ارتباط رسانه…");clearTimeout(p.recovery);if(state==="failed"||state==="disconnected"){p.recovery=setTimeout(()=>{if(p.closed||pc.connectionState==="connected")return;if(asTeacher){closePeer(id);offer(id)}else{closePeer(id);readySent=false;forceReconnect=true}},state==="failed"?8000+Math.random()*7000:15000)}};
-pc.ontrack=e=>{if(asTeacher){if(e.track.kind!=="audio")return;let audio=document.createElement("audio");audio.autoplay=true;audio.srcObject=new MediaStream([e.track]);audio.muted=!members.find(m=>m.id===id)?.mic_allowed;audio.style.display="none";$("remoteAudios").append(audio);p.audioEl=audio;audio.play().catch(()=>{})}else{if(!p.remoteStream.getTracks().find(t=>t.id===e.track.id))p.remoteStream.addTrack(e.track);video.srcObject=p.remoteStream;video.muted=false;video.hidden=false;$("videoPlaceholder").hidden=true;video.play().catch(()=>note("برای شنیدن صدا، دکمه پخش صدا را بزنید."))}};
+pc.ontrack=e=>{if(asTeacher){if(e.track.kind!=="audio")return;let audio=document.createElement("audio");audio.autoplay=true;audio.srcObject=new MediaStream([e.track]);audio.muted=lk?.state==="connected"||lk?.state==="reconnecting"||!members.find(m=>m.id===id)?.mic_allowed;audio.style.display="none";$("remoteAudios").append(audio);p.audioEl=audio;audio.play().catch(()=>{})}else{if(!p.remoteStream.getTracks().find(t=>t.id===e.track.id))p.remoteStream.addTrack(e.track);video.srcObject=p.remoteStream;video.muted=lk?.state==="connected"||lk?.state==="reconnecting";video.hidden=false;$("videoPlaceholder").hidden=true;video.play().catch(()=>note("برای شنیدن صدا، دکمه پخش صدا را بزنید."))}};
 return p}
 function gather(pc){return new Promise(resolve=>{if(pc.iceGatheringState==="complete")return resolve();let done=()=>{pc.removeEventListener("icegatheringstatechange",change);clearTimeout(timer);resolve()};let change=()=>{if(pc.iceGatheringState==="complete")done()};let timer=setTimeout(done,6000);pc.addEventListener("icegatheringstatechange",change)})}
 function offer(id){if(!session||peers.has(id))return;offerQueue.add(id);pumpOffers()}
@@ -440,7 +449,7 @@ const approved=members.filter(m=>m.role==="student"&&m.status==="approved");cons
 for(let [id,p] of peers){if(!ids.has(id)&&!approved.some(m=>m.id===id)||p.pc.connectionState==="failed"||p.pc.connectionState==="closed"||Date.now()-p.created>40000&&p.pc.connectionState==="new")closePeer(id)}
 for(let id of ids)if(!peers.has(id))offer(id)}
 // Keep remote audio elements separate from their RTCRtpSenders.
-function setRemoteAudioPermissions(){if(self?.role!=="teacher")return;for(let [id,p] of peers){if(p.audioEl)p.audioEl.muted=!members.find(m=>m.id===id)?.mic_allowed}}
+function setRemoteAudioPermissions(){refreshRemoteAudio()}
 function closePeer(id){let p=peers.get(id);if(!p)return;p.closed=true;clearTimeout(p.recovery);p.pc.close();p.audioEl?.remove();peers.delete(id)}
 $("sound").onclick=()=>{video.muted=true;video.play().catch(()=>{});lk?.startAudio().catch(()=>{});for(let a of $("remoteAudios").querySelectorAll("audio"))a.play().catch(()=>{});note("پخش صدا درخواست شد. اگر صدا پخش نشد، بلندی صدای گوشی را بررسی کن.")};
 async function health(){try{let d=await api("health",{},null);status(d.ok,"سرور آنلاین")}catch{status(false,"سرور در دسترس نیست")}}health();setInterval(()=>{if(!session)health()},20000);
@@ -466,7 +475,9 @@ setInterval(()=>{if(session&&self?.status==="approved"){if(lk?.state==="connecte
 // v3.9: avoid recurring full snapshots during drawing.
 streamPreview=function(){if(!drawing)return;const t=performance.now();if(lk?.state!=="connected"){oldPreview();return}if(t-fastPreview>=90){fastPreview=t;try{const bytes=fastEncoder.encode(JSON.stringify({stroke:drawing,count:board.length}));if(bytes.length<14000)lk.localParticipant.publishData(bytes,{reliable:false,topic:"my-preview-v39"}).catch(()=>{})}catch{}broadcast({kind:"preview",rev:boardRev,stroke:drawing})}};
 let previewRoom39=null;setInterval(()=>{if(!session||self?.status!=="approved"||lk?.state!=="connected"||previewRoom39===lk)return;const r=lk;previewRoom39=r;r.on(lkSDK.RoomEvent.DataReceived,(bytes,p,k,topic)=>{if(r!==lk||topic!=="my-preview-v39"||self?.role!=="student"||self.status!=="approved"||!members.some(m=>m.role==="teacher"&&m.status==="approved"&&String(m.id)===String(p?.identity)))return;try{const q=JSON.parse(fastDecoder.decode(bytes));if(q.count===board.length&&q.stroke){remoteDrawing=q.stroke;fastReceived=lastDirect=Date.now();redraw()}}catch{}})},400);
-refreshRemoteAudio=function(){oldRefreshAudio();const local=micTrack?.readyState==="live"&&micTrack.enabled;const teacher=members.find(m=>m.role==="teacher"&&m.status==="approved");const main=teacher&&lkAudio.get(String(teacher.id));for(const x of lkAudio.values()){const m=members.find(y=>String(y.id)===x.id);x.audio.muted=x.audio.muted||local||(self?.role==="student"&&m?.role!=="teacher")}video.muted=!!main||!!local||self?.role!=="student";for(const [id,p] of peers){if(p.audioEl)p.audioEl.muted=!!local||self?.role!=="teacher"||lkAudio.has(String(id))||!members.some(m=>String(m.id)===String(id)&&m.status==="approved"&&m.mic_allowed)}const valid=new Set([...lkAudio.values()].map(x=>x.audio));for(const p of peers.values())if(p.audioEl)valid.add(p.audioEl);for(const a of $("remoteAudios").querySelectorAll("audio"))if(!valid.has(a)){a.muted=true;a.pause();a.srcObject=null;a.remove()}for(const v of document.querySelectorAll("video"))if(v!==video)v.muted=true};
+// v4.3: microphone-only publication lifecycle and duplicate output guard.
+const seenAudio43=new WeakSet();
+refreshRemoteAudio=function(){const local=micTrack?.readyState==="live"&&micTrack.enabled;const teacher=members.find(m=>m.role==="teacher"&&m.status==="approved");const main=teacher&&lkAudio.get(String(teacher.id));const linked=lk?.state==="connected"||lk?.state==="reconnecting";for(const x of lkAudio.values()){const m=members.find(y=>String(y.id)===x.id);const a=x.audio;const muted=!!(x.pub.isMuted||x.track.isMuted||local||!m||m.status!=="approved"||String(self?.id)===x.id||(m.role!=="teacher"&&(!m.mic_allowed||self?.role!=="teacher")));const resume=!muted&&(a.muted||!seenAudio43.has(a));a.muted=muted;if(resume){seenAudio43.add(a);a.play().catch(()=>{})}}video.muted=linked||!!main||!!local||self?.role!=="student";for(const [id,p] of peers){if(p.audioEl)p.audioEl.muted=linked||!!local||self?.role!=="teacher"||lkAudio.has(String(id))||!members.some(m=>String(m.id)===String(id)&&m.status==="approved"&&m.mic_allowed)}const valid=new Set([...lkAudio.values()].map(x=>x.audio));for(const p of peers.values())if(p.audioEl)valid.add(p.audioEl);for(const a of $("remoteAudios").querySelectorAll("audio"))if(!valid.has(a)){a.muted=true;a.pause();a.srcObject=null;a.remove()}for(const v of document.querySelectorAll("video"))if(v!==video)v.muted=true};
 // v4.0: independent whiteboard synchronization over HTTPS.
 let board40Gen=-1,board40Sig="",board40Busy=false,board40Last=0,board40Preview=0,board40Next=0;
 const board40Api=api;
