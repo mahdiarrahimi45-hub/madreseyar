@@ -479,5 +479,36 @@ directPeer=function(){return null};
 const board40Reset=resetState;resetState=function(){board40Gen=-1;board40Sig="";board40Last=0;board40Preview=0;board40Next=0;board40Reset()};
 setInterval(async()=>{if(!session||self?.role!=="student"||self.status!=="approved"||room?.ended||document.hidden||board40Busy||Date.now()<board40Next)return;const gen=epoch;if(board40Gen!==gen){board40Gen=gen;board40Sig=""}board40Busy=true;try{const d=await board40Api("poll",{since:Number.MAX_SAFE_INTEGER,boardSig:board40Sig},session.token);if(gen!==epoch||d.self?.status!=="approved"||d.room?.ended)return;board40Last=Date.now();if(Array.isArray(d.room?.board)){board=d.room.board;boardRev=-1;remoteDrawing=null;invalidate()}board40Sig=d.room?.boardSig||"";boardSig=board40Sig;$("boardSync").textContent="● همگام‌سازی سریع مستقل";board40Next=Date.now()+400+Math.random()*200}catch{board40Next=Date.now()+1500}finally{board40Busy=false}},200);
 const board40Label=syncLabel;syncLabel=function(){if(self?.role==="student"&&Date.now()-board40Last<3000)$("boardSync").textContent="● همگام‌سازی سریع مستقل";else board40Label()};
+// v4.1: one microphone playback route; whiteboard and video transport unchanged.
+const micOutputRoutes=new WeakMap(),micPublishPending=new WeakMap();
+const prevPublishMic41=publishLK;
+publishLK=async function(r,kind,track){
+ if(kind!=="audio"||!r||!track)return prevPublishMic41(r,kind,track);
+ let pending=micPublishPending.get(r);if(!pending){pending=new Map();micPublishPending.set(r,pending)}
+ if(pending.has(track))return pending.get(track);
+ const task=(async()=>{try{track.contentHint="speech";const c=navigator.mediaDevices?.getSupportedConstraints?.()||{};const prefs={};if(c.echoCancellation)prefs.echoCancellation=true;if(c.noiseSuppression)prefs.noiseSuppression=true;if(c.channelCount)prefs.channelCount={ideal:1};if(c.autoGainControl)prefs.autoGainControl=false;await track.applyConstraints(prefs).catch(()=>{})}catch{}return prevPublishMic41(r,kind,track)})();
+ pending.set(track,task);try{return await task}finally{pending.delete(track)}
+};
+function lockClassroomVideoAudio41(){if(!video.muted)video.muted=true;}
+video.addEventListener("volumechange",lockClassroomVideoAudio41);lockClassroomVideoAudio41();
+const oldTeacherVisual41=teacherVisual;
+teacherVisual=function(){oldTeacherVisual41();for(const track of video.srcObject?.getAudioTracks?.()||[])video.srcObject.removeTrack(track);lockClassroomVideoAudio41()};
+refreshRemoteAudio=function(){
+ lockClassroomVideoAudio41();
+ for(const p of peers.values()){if(p.audioEl){p.audioEl.muted=true;p.audioEl.pause();p.audioEl.srcObject=null;p.audioEl.remove();p.audioEl=null}}
+ const allowed=new Set();const local=micTrack?.readyState==="live"&&micTrack.enabled;
+ for(const [id,x] of lkAudio){
+  const a=x.audio,raw=x.track.mediaStreamTrack,m=members.find(y=>String(y.id)===String(id));allowed.add(a);
+  if(raw&&micOutputRoutes.get(a)!==raw){a.muted=true;try{x.track.detach()}catch{}a.srcObject=new MediaStream([raw]);micOutputRoutes.set(a,raw)}
+  const audible=!!(raw&&raw.readyState==="live"&&!raw.muted&&!x.pub.isMuted&&!x.track.isMuted&&!local&&m?.status==="approved"&&String(id)!==String(self?.id)&&(m.role==="teacher"||(self?.role==="teacher"&&m.mic_allowed)));
+  const wasMuted=a.muted;a.muted=!audible;if(audible&&wasMuted&&a.paused)a.play().catch(()=>{});
+ }
+ for(const a of $("remoteAudios").querySelectorAll("audio")){if(!allowed.has(a)){a.muted=true;a.pause();a.srcObject=null;a.remove()}}
+ for(const x of lkStudentVideos.values())x.video.muted=true;
+};
+setRemoteAudioPermissions=function(){refreshRemoteAudio()};
+const oldNewPeer41=newPeer;
+newPeer=function(id,asTeacher){const p=oldNewPeer41(id,asTeacher);const ontrack=p.pc.ontrack;p.pc.ontrack=function(e){if(e.track.kind==="audio")return;ontrack?.call(this,e);lockClassroomVideoAudio41()};return p};
+$("sound").onclick=()=>{refreshRemoteAudio();video.play().catch(()=>{});for(const {audio} of lkAudio.values())if(!audio.muted)audio.play().catch(()=>{});note("پخش صدا درخواست شد؛ برای جلوگیری از برگشت صدا، در دستگاه‌های نزدیک از هدفون استفاده کنید.")};
 })();
 </script></body></html>
