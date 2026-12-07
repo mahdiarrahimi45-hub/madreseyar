@@ -510,5 +510,26 @@ setRemoteAudioPermissions=function(){refreshRemoteAudio()};
 const oldNewPeer41=newPeer;
 newPeer=function(id,asTeacher){const p=oldNewPeer41(id,asTeacher);const ontrack=p.pc.ontrack;p.pc.ontrack=function(e){if(e.track.kind==="audio")return;ontrack?.call(this,e);lockClassroomVideoAudio41()};return p};
 $("sound").onclick=()=>{refreshRemoteAudio();video.play().catch(()=>{});for(const {audio} of lkAudio.values())if(!audio.muted)audio.play().catch(()=>{});note("پخش صدا درخواست شد؛ برای جلوگیری از برگشت صدا، در دستگاه‌های نزدیک از هدفون استفاده کنید.")};
+// v4.2: acoustic feedback control for nearby phones, independently of the whiteboard.
+let outputLevel42=65,nearbyMode42=false;
+try{const stored=localStorage.getItem("school_audio_level42");if(stored!==null&&Number.isFinite(Number(stored)))outputLevel42=Math.max(0,Math.min(100,Number(stored)));nearbyMode42=localStorage.getItem("school_nearby42")==="1"}catch{}
+const audioControls42=el("div");audioControls42.style.cssText="display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:10px;margin:8px 0;border-radius:14px;background:var(--soft,#f0f3fa)";
+const volumeLabel42=el("label","‏بلندی صدای کلاس");volumeLabel42.htmlFor="classVolume42";
+const volume42=el("input");volume42.type="range";volume42.id="classVolume42";volume42.min="0";volume42.max="100";volume42.step="5";volume42.value=String(outputLevel42);volume42.style.cssText="flex:1;min-width:100px;max-width:220px";
+const volumeValue42=el("small",String(outputLevel42)+"٪");const nearby42=el("button");nearby42.type="button";
+const acousticTip42=el("small");acousticTip42.style.cssText="width:100%;line-height:1.8;color:var(--muted)";
+audioControls42.append(volumeLabel42,volume42,volumeValue42,nearby42,acousticTip42);$("sound").closest(".toolbar").after(audioControls42);
+function applyAudioLevel42(){const level=(nearbyMode42?Math.min(outputLevel42,15):outputLevel42)/100;
+ for(const {audio} of lkAudio.values()){if(Math.abs(audio.volume-level)>.001)audio.volume=level;}
+ volumeValue42.textContent=Math.round(level*100)+"٪";nearby42.textContent=nearbyMode42?"🔇 ضدپژواک نزدیک: روشن":"🔊 ضدپژواک نزدیک: خاموش";nearby42.setAttribute("aria-pressed",String(nearbyMode42));
+ acousticTip42.textContent=nearbyMode42?"حالت آزمایش دو گوشی نزدیک: صدا حداکثر ۱۵٪ است. برای شنیدن واضح بدون بازگشت صدا از هدفون استفاده کنید.":"اگر دو گوشی کنار هم هستند، ضدپژواک نزدیک را روشن کنید یا از هدفون استفاده کنید. در کلاس از راه دور حالت عادی مناسب است.";
+}
+volume42.oninput=()=>{outputLevel42=Number(volume42.value);try{localStorage.setItem("school_audio_level42",String(outputLevel42))}catch{}applyAudioLevel42()};
+nearby42.onclick=()=>{nearbyMode42=!nearbyMode42;try{localStorage.setItem("school_nearby42",nearbyMode42?"1":"0")}catch{}applyAudioLevel42()};
+const gateAudio42=refreshRemoteAudio;
+refreshRemoteAudio=function(){applyAudioLevel42();gateAudio42()};
+const showRemote42=showLKRemote;
+showLKRemote=function(){showRemote42();if(self?.role!=="student")return;const t=members.find(m=>m.role==="teacher"&&m.status==="approved");const a=t&&lkAudio.get(String(t.id));if(a&&!a.pub.isMuted&&!a.track.isMuted){$("videoNote").textContent=a.audio.muted?"میکروفون معلم روشن است • پخش موقتاً بی‌صدا":"میکروفون معلم روشن است"}else if(lkRemoteVideo){$("videoNote").textContent="تصویر زنده معلم"}};
+applyAudioLevel42();
 })();
 </script></body></html>
