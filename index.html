@@ -445,5 +445,23 @@ function closePeer(id){let p=peers.get(id);if(!p)return;p.closed=true;clearTimeo
 $("sound").onclick=()=>{video.muted=true;video.play().catch(()=>{});lk?.startAudio().catch(()=>{});for(let a of $("remoteAudios").querySelectorAll("audio"))a.play().catch(()=>{});note("پخش صدا درخواست شد. اگر صدا پخش نشد، بلندی صدای گوشی را بررسی کن.")};
 async function health(){try{let d=await api("health",{},null);status(d.ok,"سرور آنلاین")}catch{status(false,"سرور در دسترس نیست")}}health();setInterval(()=>{if(!session)health()},20000);
 window.addEventListener("offline",()=>status(false,"اینترنت قطع است"));window.addEventListener("online",()=>{if(!session)health();else if(!polling){clearTimeout(pollTimer);poll(epoch)}});
+// v3.8: single audio output and fast board transport over authenticated room data.
+const fastBoardTopic="my-board-v38", fastEncoder=new TextEncoder(), fastDecoder=new TextDecoder();
+let fastBound=null,fastReceived=0,fastParts=null,fastSequence=0,fastPreview=0;
+const oldDirect=directPeer;
+directPeer=function(){return Date.now()-fastReceived<1700?{dc:{readyState:"open"}}:oldDirect()};
+const oldSyncLabel=syncLabel;
+syncLabel=function(){if(Date.now()-fastReceived<1700||self?.role==="teacher"&&lk?.state==="connected")$("boardSync").textContent="● مسیر سریع تخته";else oldSyncLabel()};
+function fastSend(obj,reliable=true){if(self?.role!=="teacher"||lk?.state!=="connected")return;try{lk.localParticipant.publishData(fastEncoder.encode(JSON.stringify(obj)),{reliable,topic:fastBoardTopic}).catch(()=>{})}catch{}}
+function fastSnapshot(){if(self?.role!=="teacher"||lk?.state!=="connected")return;const data=JSON.stringify(board);const count=Math.ceil(data.length/4000)||1,seq=++fastSequence;for(let i=0;i<count;i++)fastSend({kind:"board",seq,i,count,part:data.slice(i*4000,(i+1)*4000)})}
+function bindFast(r){if(!r||fastBound===r)return;fastBound=r;fastParts=null;fastReceived=0;r.on(lkSDK.RoomEvent.DataReceived,(bytes,participant,kind,topic)=>{if(r!==lk||topic!==fastBoardTopic||self?.role!=="student"||self.status!=="approved"||!members.some(m=>m.role==="teacher"&&m.status==="approved"&&String(m.id)===String(participant?.identity)))return;try{const q=JSON.parse(fastDecoder.decode(bytes));if(q.kind==="board"&&Number.isInteger(q.count)&&q.count>0&&q.count<=70&&Number.isInteger(q.i)&&q.i>=0&&q.i<q.count&&typeof q.part==="string"){if(!fastParts||fastParts.seq!==q.seq)fastParts={seq:q.seq,count:q.count,parts:new Map()};fastParts.parts.set(q.i,q.part);if(fastParts.parts.size===fastParts.count){const next=JSON.parse(Array.from({length:q.count},(_,i)=>fastParts.parts.get(i)).join(""));if(Array.isArray(next)&&next.length<=500){board=next;remoteDrawing=null;fastReceived=Date.now();lastDirect=fastReceived;invalidate();syncLabel()}fastParts=null}}}catch{}})}
+const oldEnsure=ensureLK;ensureLK=async function(...args){const r=await oldEnsure(...args);if(r)bindFast(r);return r};
+const oldSave=saveBoard;saveBoard=function(preview=false){if(!preview)fastSnapshot();return oldSave(preview)};
+const oldPreview=streamPreview;streamPreview=function(){oldPreview();if(drawing&&performance.now()-fastPreview>850){fastPreview=performance.now();const original=board;try{board=[...board,drawing];fastSnapshot()}finally{board=original}}};
+const oldRefreshAudio=refreshRemoteAudio;
+refreshRemoteAudio=function(){oldRefreshAudio();video.muted=true;const current=[...lkAudio.values()];const speaking=micTrack?.readyState==="live"&&micTrack.enabled;for(const item of current){if(speaking&&self?.role==="student")item.audio.muted=true;if(speaking&&self?.role==="teacher")item.audio.muted=true;}for(const a of $("remoteAudios").querySelectorAll("audio")){if(!current.some(x=>x.audio===a)){a.muted=true;a.pause();a.srcObject=null;a.remove()}}};
+const oldCapture=captureCamera;captureCamera=async function(...args){const s=await oldCapture(...args);for(const t of s.getVideoTracks())await t.applyConstraints({width:{ideal:640,max:640},height:{ideal:360,max:360},frameRate:{ideal:15,max:15}}).catch(()=>{});return s};
+const oldReset=resetState;resetState=function(){fastReceived=0;fastParts=null;fastBound=null;oldReset()};
+setInterval(()=>{if(session&&self?.status==="approved"){if(lk?.state==="connected")bindFast(lk);refreshRemoteAudio();}},500);
 })();
 </script></body></html>
